@@ -83,7 +83,7 @@ export class Flame1Effect extends ShaderFlareTextureEffect<Flame1Params> {
   readonly name = "Flame 1";
   readonly params: Flame1Params = {
     color: "#ffffff", time: 0, intensity: 1, cropWidth: 0.55, cropHeight: 0.5,
-    tipFadeStart: 0.62, tipNoise: 0.22,
+    tipFadeStart: 0.62, tipNoise: 0.5,
   };
   readonly controls: readonly FlareParameter[] = [
     { key: "cropWidth", label: "source width", kind: "number", min: 0.2, max: 1, step: 0.01 },
@@ -99,7 +99,7 @@ export class Flame1Effect extends ShaderFlareTextureEffect<Flame1Params> {
       uCropWidth: { value: 0.55 },
       uCropHeight: { value: 0.5 },
       uTipFadeStart: { value: 0.62 },
-      uTipNoise: { value: 0.22 },
+      uTipNoise: { value: 0.5 },
       uColor: { value: new THREE.Color(0xffffff) },
     });
   }
@@ -128,10 +128,15 @@ const FLAME_1_FRAME_SCHEMA: FlareFrameSchema = {
     const params = effect.params as Flame1Params;
     return { time: params.time, color: params.color, intensity: params.intensity, angle: 22, length: 0.38 };
   },
-  createInitialStates: (effect) => [0, 0.25, 0.5, 0.75].map((time) => ({
-    ...FLAME_1_FRAME_SCHEMA.createState(effect),
-    time,
-  })),
+  createInitialFrames: (effect) => {
+    const base = FLAME_1_FRAME_SCHEMA.createState(effect);
+    return [
+      { state: { ...base, time: 0, color: "#ffffff", intensity: 1, angle: 11, length: 1 }, enabled: true },
+      { state: { ...base, time: 0.25, color: "#ffffff", intensity: 1, angle: 5, length: 0.82 }, enabled: true },
+      { state: { ...base, time: 0.5, color: "#ffffff", intensity: 1, angle: 22, length: 0.38 }, enabled: false },
+      { state: { ...base, time: 0.75, color: "#ff3600", intensity: 1, angle: 22, length: 0.38 }, enabled: false },
+    ];
+  },
   apply: (effect, frame) => {
     const params = effect.params as Flame1Params;
     if (typeof frame.time === "number") params.time = frame.time;

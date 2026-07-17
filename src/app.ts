@@ -28,18 +28,20 @@ const paneHost = app.querySelector<HTMLDivElement>(".pane-host");
 if (!canvas || !paneHost) throw new Error("Missing app elements");
 
 const params = {
-  framesPerShot: 4,
+  framesPerShot: 2,
   bloomStrength: 0.85,
   bloomRadius: 0.4,
   bloomThreshold: 1.0,
-  textureResolution: 256 as FlareTextureResolution,
+  textureResolution: 512 as FlareTextureResolution,
   showCatalog: false,
   coneWideAngle: 58,
-  coneWideLength: 0.2,
+  coneWideLength: 0.09,
   coneWideLightDecay: 4,
+  coneWideViewEdgeFade: 1,
   coneInnerAngle: 22,
   coneInnerLength: 0.38,
   coneInnerLightDecay: 2,
+  coneInnerViewEdgeFade: 1,
   debugWireframe: false,
   lockFrame: false,
   lockedFrame: 1,
@@ -190,6 +192,8 @@ function addSlotPage(page: TabPage, kind: "wide" | "inner", slot: FlareEffectSlo
         .on("change", () => flashSystem.cones.setShape("wide", params.coneWideAngle, params.coneWideLength));
       page.addBinding(params, "coneWideLightDecay", { min: 0.25, max: 16, step: 0.05, label: "light decay" })
         .on("change", () => flashSystem.cones.setLightDecay("wide", params.coneWideLightDecay));
+      page.addBinding(params, "coneWideViewEdgeFade", { min: 0, max: 1, step: 0.01, label: "view edge fade" })
+        .on("change", () => flashSystem.cones.setViewEdgeFade("wide", params.coneWideViewEdgeFade));
     } else {
       page.addBinding(params, "coneInnerAngle", { min: 5, max: 120, step: 1, label: "angle" })
         .on("change", () => flashSystem.cones.setShape("inner", params.coneInnerAngle, params.coneInnerLength));
@@ -197,6 +201,8 @@ function addSlotPage(page: TabPage, kind: "wide" | "inner", slot: FlareEffectSlo
         .on("change", () => flashSystem.cones.setShape("inner", params.coneInnerAngle, params.coneInnerLength));
       page.addBinding(params, "coneInnerLightDecay", { min: 0.25, max: 16, step: 0.05, label: "light decay" })
         .on("change", () => flashSystem.cones.setLightDecay("inner", params.coneInnerLightDecay));
+      page.addBinding(params, "coneInnerViewEdgeFade", { min: 0, max: 1, step: 0.01, label: "view edge fade" })
+        .on("change", () => flashSystem.cones.setViewEdgeFade("inner", params.coneInnerViewEdgeFade));
     }
 
     const effectFolder = page.addFolder({ title: "Shader Configuration" });
@@ -216,7 +222,10 @@ function addSlotPage(page: TabPage, kind: "wide" | "inner", slot: FlareEffectSlo
     pageControls = page.children.slice(startIndex, controlsEnd);
     const syncFrames = (): void => {
       if (!layers) return;
-      slot.setFrames(layers.getLayers().filter((layer) => layer.visible).map((layer) => layer.state as FlareFrameState));
+      slot.setFrameLayers(layers.getLayers().map((layer) => ({
+        state: layer.state as FlareFrameState,
+        enabled: layer.visible,
+      })));
       rebakeFlares();
     };
     layers = createLayers(page, {
@@ -232,7 +241,13 @@ function addSlotPage(page: TabPage, kind: "wide" | "inner", slot: FlareEffectSlo
           syncFrames,
         ),
       }],
-      initialLayers: slot.frames.map((state, index) => ({ type: "Frame", id: `frame-${index}`, name: `Frame ${index + 1}`, state })),
+      initialLayers: slot.frameLayers.map((frame, index) => ({
+        type: "Frame",
+        id: `frame-${index}`,
+        name: `Frame ${index + 1}`,
+        state: frame.state,
+        visible: frame.enabled,
+      })),
       onAdd: syncFrames,
       onRemove: syncFrames,
       onReorder: syncFrames,

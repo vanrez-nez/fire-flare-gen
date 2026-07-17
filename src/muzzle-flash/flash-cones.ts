@@ -7,6 +7,8 @@ export interface ConeShape {
   length: number;
   /** Softened inverse-square attenuation coefficient from tip to rim. */
   lightDecay: number;
+  /** Camera-facing silhouette softness from 0 (off) to 1. */
+  viewEdgeFade: number;
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -20,14 +22,20 @@ const CONE_HEIGHT_SEGMENTS = 1;
  */
 export class FlashCones {
   readonly group = new THREE.Group();
-  readonly wide: ConeShape = { angle: 58, length: 0.2, lightDecay: 4 };
-  readonly inner: ConeShape = { angle: 22, length: 0.38, lightDecay: 2 };
+  readonly wide: ConeShape = { angle: 58, length: 0.09, lightDecay: 4, viewEdgeFade: 1 };
+  readonly inner: ConeShape = { angle: 22, length: 0.38, lightDecay: 2, viewEdgeFade: 1 };
 
   // Color is baked into each RGBA map; material color stays neutral.
   private readonly wideDecayUniform: THREE.IUniform<number> = { value: this.wide.lightDecay };
   private readonly innerDecayUniform: THREE.IUniform<number> = { value: this.inner.lightDecay };
-  private readonly wideMaterial = this.makeMaterial(0xffffff, 0.38, this.wideDecayUniform);
-  private readonly innerMaterial = this.makeMaterial(0xffffff, 0.72, this.innerDecayUniform);
+  private readonly wideViewEdgeUniform: THREE.IUniform<number> = { value: this.wide.viewEdgeFade };
+  private readonly innerViewEdgeUniform: THREE.IUniform<number> = { value: this.inner.viewEdgeFade };
+  private readonly wideMaterial = this.makeMaterial(
+    0xffffff, 0.38, this.wideDecayUniform, this.wideViewEdgeUniform,
+  );
+  private readonly innerMaterial = this.makeMaterial(
+    0xffffff, 0.72, this.innerDecayUniform, this.innerViewEdgeUniform,
+  );
   private readonly wideMesh = new THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>();
   private readonly innerMesh = new THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>();
   private readonly wideWireframeMaterial = new THREE.LineBasicMaterial({ color: 0x54ff7c });
@@ -77,6 +85,13 @@ export class FlashCones {
     const value = THREE.MathUtils.clamp(coefficient, 0.25, 16);
     this[kind].lightDecay = value;
     (kind === "wide" ? this.wideDecayUniform : this.innerDecayUniform).value = value;
+  }
+
+  /** Fade grazing-angle cone silhouettes without changing baked texture alpha. */
+  setViewEdgeFade(kind: "wide" | "inner", amount: number): void {
+    const value = THREE.MathUtils.clamp(amount, 0, 1);
+    this[kind].viewEdgeFade = value;
+    (kind === "wide" ? this.wideViewEdgeUniform : this.innerViewEdgeUniform).value = value;
   }
 
   /** Assign the colored RGBA bake for each cone shell. */
@@ -169,6 +184,7 @@ export class FlashCones {
     color: THREE.ColorRepresentation,
     opacity: number,
     decayUniform: THREE.IUniform<number>,
+    viewEdgeUniform: THREE.IUniform<number>,
   ): THREE.MeshBasicMaterial {
     const material = new THREE.MeshBasicMaterial({
       color,
@@ -184,7 +200,25 @@ export class FlashCones {
     });
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uConeLightDecay = decayUniform;
-      shader.fragmentShader = `uniform float uConeLightDecay;\n${shader.fragmentShader}`;
+      shader.uniforms.uConeViewEdgeFade = viewEdgeUniform;
+      shader.vertexShader = /* glsl */ `
+varying vec3 vConeViewNormal;
+varying vec3 vConeViewPosition;
+${shader.vertexShader}`;
+      shader.vertexShader = shader.vertexShader.replace(
+        "#include <project_vertex>",
+        /* glsl */ `
+#include <project_vertex>
+vConeViewNormal = normalize(normalMatrix * normal);
+vConeViewPosition = mvPosition.xyz;
+`,
+      );
+      shader.fragmentShader = /* glsl */ `
+uniform float uConeLightDecay;
+uniform float uConeViewEdgeFade;
+varying vec3 vConeViewNormal;
+varying vec3 vConeViewPosition;
+${shader.fragmentShader}`;
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <opaque_fragment>",
         /* glsl */ `
@@ -197,13 +231,20 @@ export class FlashCones {
     0.0,
     1.0
   );
-  outgoingLight *= coneFalloff;
+  float coneFacing = abs(dot(
+    normalize(vConeViewNormal),
+    normalize(-vConeViewPosition)
+  ));
+  float coneViewFade = uConeViewEdgeFade > 0.0001
+    ? smoothstep(0.0, uConeViewEdgeFade * 0.25, coneFacing)
+    : 1.0;
+  outgoingLight *= coneFalloff * coneViewFade;
 #endif
 #include <opaque_fragment>
 `,
       );
     };
-    material.customProgramCacheKey = () => "normalized-cone-light-decay-v1";
+    material.customProgramCacheKey = () => "normalized-cone-light-decay-view-fade-v2";
     return material;
   }
 

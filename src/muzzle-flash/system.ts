@@ -23,7 +23,7 @@ export class MuzzleFlashSystem {
   readonly innerSlot = this.textureFactory.createSlot(FLAME_1_EFFECT.id);
   readonly cones: FlashCones;
 
-  framesPerShot = 4;
+  framesPerShot = 2;
   /** Zero-based frame index pinned for every shot, or -1 for normal playback. */
   lockedFrame = -1;
   lastBakeMs = 0;

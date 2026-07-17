@@ -6,6 +6,12 @@ export type FlareAnimationMode = "sequence" | "random" | "rotate";
 export type FlareParameterValues = Record<string, string | number | boolean>;
 export type FlareFrameState = Record<string, string | number | boolean>;
 
+/** Authored frame state plus its runtime inclusion flag. */
+export interface FlareFrameLayerState {
+  state: FlareFrameState;
+  enabled: boolean;
+}
+
 /** Declarative UI metadata shared by global effect and per-frame controls. */
 export interface FlareParameter {
   key: string;
@@ -36,6 +42,8 @@ export interface FlareFrameSchema {
   createState(effect: FlareTextureEffect): FlareFrameState;
   /** Optional authored starting sequence; absent schemas begin with one state. */
   createInitialStates?(effect: FlareTextureEffect): FlareFrameState[];
+  /** Optional starting layers including disabled-but-editable authored frames. */
+  createInitialFrames?(effect: FlareTextureEffect): FlareFrameLayerState[];
   apply(effect: FlareTextureEffect, state: FlareFrameState): void;
   /** Optional non-texture output for the runtime frame engine. */
   resolvePresentation?(state: FlareFrameState): FlareFramePresentation | undefined;
@@ -151,7 +159,9 @@ export abstract class ShaderFlareTextureEffect<P extends object> implements Flar
 
 type SlotState = {
   effect: FlareTextureEffect;
-  frames: FlareFrameState[];
+  frameLayers: FlareFrameLayerState[];
+  /** Enabled authored states aligned one-to-one with frameEffects. */
+  activeFrames: FlareFrameState[];
   frameEffects: FlareTextureEffect[];
   /** Next sequence layer to consume; retained independently for every effect. */
   sequenceCursor: number;
@@ -180,7 +190,11 @@ export class FlareEffectSlot {
   }
 
   get frames(): FlareFrameState[] {
-    return this.getState(this.activeId).frames;
+    return this.getState(this.activeId).frameLayers.map((frame) => frame.state);
+  }
+
+  get frameLayers(): FlareFrameLayerState[] {
+    return this.getState(this.activeId).frameLayers;
   }
 
   get supportsFrames(): boolean {
@@ -194,7 +208,12 @@ export class FlareEffectSlot {
 
   setFrames(frames: FlareFrameState[]): void {
     const state = this.getState(this.activeId);
-    state.frames = frames;
+    state.frameLayers = frames.map((frame) => ({ state: frame, enabled: true }));
+  }
+
+  setFrameLayers(frames: FlareFrameLayerState[]): void {
+    const state = this.getState(this.activeId);
+    state.frameLayers = frames;
   }
 
   bake(renderer: THREE.WebGLRenderer, resolution: FlareTextureResolution): void {
@@ -231,7 +250,7 @@ export class FlareEffectSlot {
     const index = schema.mode === "sequence"
       ? this.consumeSequenceFrame(state)
       : Math.floor(fract(shotSeed * 12.9898 + frameIndex * 78.233) * state.frameEffects.length);
-    const presentation = schema.resolvePresentation?.(state.frames[index]);
+    const presentation = schema.resolvePresentation?.(state.activeFrames[index]);
     return {
       texture: state.frameEffects[index].texture,
       spin,
@@ -273,10 +292,13 @@ export class FlareEffectSlot {
     if (existing) return existing;
     const definition = this.factory.getDefinition(id);
     const effect = definition.create();
-    const frames = definition.frameSchema
-      ? definition.frameSchema.createInitialStates?.(effect) ?? [definition.frameSchema.createState(effect)]
+    const schema = definition.frameSchema;
+    const frameLayers = schema
+      ? schema.createInitialFrames?.(effect)
+        ?? (schema.createInitialStates?.(effect) ?? [schema.createState(effect)])
+          .map((state) => ({ state, enabled: true }))
       : [];
-    const state = { effect, frames, frameEffects: [], sequenceCursor: 0 };
+    const state = { effect, frameLayers, activeFrames: [], frameEffects: [], sequenceCursor: 0 };
     this.states.set(id, state);
     return state;
   }
@@ -289,11 +311,14 @@ export class FlareEffectSlot {
     const definition = this.factory.getDefinition(state.effect.id);
     const schema = definition.frameSchema;
     if (!schema) return;
-    for (const frame of state.frames) {
+    state.activeFrames.length = 0;
+    for (const { state: frame, enabled } of state.frameLayers) {
+      if (!enabled) continue;
       const frameEffect = definition.create();
       Object.assign(frameEffect.params, state.effect.params);
       schema.apply(frameEffect, frame);
       frameEffect.bake(renderer, resolution);
+      state.activeFrames.push(frame);
       state.frameEffects.push(frameEffect);
     }
     state.sequenceCursor = normalizeCursor(state.sequenceCursor, state.frameEffects.length);
