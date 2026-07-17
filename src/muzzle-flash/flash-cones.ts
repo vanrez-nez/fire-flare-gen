@@ -1,0 +1,193 @@
+import * as THREE from "three";
+
+export interface ConeShape {
+  /** Full opening angle in degrees. */
+  angle: number;
+  /** Distance from the muzzle tip to the cone's open end, in metres. */
+  length: number;
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Two short-lived, muzzle-oriented cones used to evaluate a geometric flash
+ * silhouette alongside the baked billboard. The wide cone supplies the broad
+ * blast read; the inner one supplies the hot forward core.
+ */
+export class FlashCones {
+  readonly group = new THREE.Group();
+  readonly wide: ConeShape = { angle: 58, length: 0.2 };
+  readonly inner: ConeShape = { angle: 22, length: 0.38 };
+
+  // Color is baked into each RGBA map; material color stays neutral.
+  private readonly wideMaterial = this.makeMaterial(0xffffff, 0.38);
+  private readonly innerMaterial = this.makeMaterial(0xffffff, 0.72);
+  private readonly wideMesh = new THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>();
+  private readonly innerMesh = new THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>();
+  private readonly wideWireframeMaterial = new THREE.LineBasicMaterial({ color: 0x54ff7c });
+  private readonly innerWireframeMaterial = new THREE.LineBasicMaterial({ color: 0xffe45c });
+  private readonly wideWireframe = new THREE.LineSegments(new THREE.BufferGeometry(), this.wideWireframeMaterial);
+  private readonly innerWireframe = new THREE.LineSegments(new THREE.BufferGeometry(), this.innerWireframeMaterial);
+  private readonly direction = new THREE.Vector3();
+  private readonly inverseDirection = new THREE.Vector3();
+  private readonly anchor = new THREE.Vector3();
+  private wideSpin = 0;
+  private innerSpin = 0;
+  private spawnedAt = -Infinity;
+  private debugWireframe = false;
+  private enabled = true;
+
+  constructor(fxLayer: number, debugLayer: number) {
+    this.wideMesh.material = this.wideMaterial;
+    this.innerMesh.material = this.innerMaterial;
+    this.wideMesh.renderOrder = 9;
+    this.innerMesh.renderOrder = 9;
+    this.wideWireframe.renderOrder = 10;
+    this.innerWireframe.renderOrder = 10;
+    this.wideMesh.layers.set(fxLayer);
+    this.innerMesh.layers.set(fxLayer);
+    this.wideWireframe.layers.set(debugLayer);
+    this.innerWireframe.layers.set(debugLayer);
+    this.wideWireframe.visible = false;
+    this.innerWireframe.visible = false;
+    this.group.add(this.wideMesh, this.innerMesh, this.wideWireframe, this.innerWireframe);
+    this.group.visible = false;
+    this.rebuild("wide");
+    this.rebuild("inner");
+  }
+
+  setShape(kind: "wide" | "inner", angle: number, length: number): void {
+    const shape = this[kind];
+    const nextAngle = THREE.MathUtils.clamp(angle, 1, 170);
+    const nextLength = Math.max(length, 0.001);
+    if (shape.angle === nextAngle && shape.length === nextLength) return;
+    shape.angle = nextAngle;
+    shape.length = nextLength;
+    this.rebuild(kind);
+  }
+
+  /** Assign the colored RGBA bake for each cone shell. */
+  setTextures(wideTexture: THREE.Texture, innerTexture: THREE.Texture): void {
+    if (this.wideMaterial.map !== wideTexture) {
+      this.wideMaterial.map = wideTexture;
+      this.wideMaterial.needsUpdate = true;
+    }
+    if (this.innerMaterial.map !== innerTexture) {
+      this.innerMaterial.map = innerTexture;
+      this.innerMaterial.needsUpdate = true;
+    }
+  }
+
+  /** Select the two frame textures and their local-axis rotations. */
+  setFrame(wideTexture: THREE.Texture, innerTexture: THREE.Texture, wideSpin: number, innerSpin: number): void {
+    this.setTextures(wideTexture, innerTexture);
+    this.wideSpin = wideSpin;
+    this.innerSpin = innerSpin;
+    if (Number.isFinite(this.spawnedAt)) {
+      this.place(this.wideMesh, this.wide.length, this.anchor, this.wideSpin);
+      this.place(this.innerMesh, this.inner.length, this.anchor, this.innerSpin);
+      this.place(this.wideWireframe, this.wide.length, this.anchor, this.wideSpin);
+      this.place(this.innerWireframe, this.inner.length, this.anchor, this.innerSpin);
+    }
+  }
+
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (!enabled) this.group.visible = false;
+  }
+
+  /**
+   * Debug is intentionally persistent: a 50 ms flash is too brief to judge
+   * shape tuning when the trigger is not being held down.
+   */
+  setDebugWireframe(enabled: boolean): void {
+    this.debugWireframe = enabled;
+    this.wideWireframe.visible = enabled;
+    this.innerWireframe.visible = enabled;
+    if (enabled) this.group.visible = this.enabled;
+  }
+
+  trigger(time: number, anchor: THREE.Vector3, firingDirection: THREE.Vector3): void {
+    this.spawnedAt = time;
+    this.preview(anchor, firingDirection);
+    this.group.visible = this.enabled;
+  }
+
+  /** Position a persistent debug view without creating a billboard flash. */
+  preview(anchor: THREE.Vector3, firingDirection: THREE.Vector3): void {
+    this.anchor.copy(anchor);
+    this.direction.copy(firingDirection).normalize();
+    this.place(this.wideMesh, this.wide.length, this.anchor, this.wideSpin);
+    this.place(this.innerMesh, this.inner.length, this.anchor, this.innerSpin);
+    this.place(this.wideWireframe, this.wide.length, this.anchor, this.wideSpin);
+    this.place(this.innerWireframe, this.inner.length, this.anchor, this.innerSpin);
+  }
+
+  update(time: number, life: number, holdFrame = false): void {
+    if (!this.enabled) {
+      this.group.visible = false;
+      return;
+    }
+    const t = (time - this.spawnedAt) / life;
+    const alive = holdFrame || (t >= 0 && t < 1);
+    if (!alive) {
+      this.group.visible = this.debugWireframe;
+      return;
+    }
+
+    this.group.visible = true;
+    // Cone geometry needs a stronger early falloff than the core billboard so
+    // it reads as a brief flare shape rather than an orange solid object.
+    const intensity = holdFrame ? 1 : alive ? Math.exp(-t * 7) : 0;
+    this.wideMaterial.opacity = intensity * 0.38;
+    this.innerMaterial.opacity = intensity * 0.72;
+  }
+
+  dispose(): void {
+    this.wideMesh.geometry.dispose();
+    this.innerMesh.geometry.dispose();
+    this.wideWireframe.geometry.dispose();
+    this.innerWireframe.geometry.dispose();
+    this.wideMaterial.dispose();
+    this.innerMaterial.dispose();
+    this.wideWireframeMaterial.dispose();
+    this.innerWireframeMaterial.dispose();
+  }
+
+  private makeMaterial(color: THREE.ColorRepresentation, opacity: number): THREE.MeshBasicMaterial {
+    return new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity,
+      alphaTest: 0.01,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+    });
+  }
+
+  private rebuild(kind: "wide" | "inner"): void {
+    const shape = this[kind];
+    const mesh = kind === "wide" ? this.wideMesh : this.innerMesh;
+    const wireframe = kind === "wide" ? this.wideWireframe : this.innerWireframe;
+    const radius = Math.tan(THREE.MathUtils.degToRad(shape.angle * 0.5)) * shape.length;
+    const nextGeometry = new THREE.ConeGeometry(radius, shape.length, 32, 1, true);
+    const oldGeometry = mesh.geometry;
+    const oldWireframeGeometry = wireframe.geometry;
+    mesh.geometry = nextGeometry;
+    wireframe.geometry = new THREE.WireframeGeometry(nextGeometry);
+    oldGeometry?.dispose();
+    oldWireframeGeometry.dispose();
+  }
+
+  private place(mesh: THREE.Object3D, length: number, anchor: THREE.Vector3, spin: number): void {
+    // ConeGeometry's apex is +Y and its open base is -Y. Map +Y opposite the
+    // firing axis, then move the centre forward so the apex lands at muzzle.
+    mesh.quaternion.setFromUnitVectors(UP, this.inverseDirection.copy(this.direction).negate());
+    // Rotate in cone-local Y after aiming, preserving the muzzle axis while
+    // advancing the baked texture around the shell.
+    mesh.rotateY(spin);
+    mesh.position.copy(anchor).addScaledVector(this.direction, length * 0.5);
+  }
+}

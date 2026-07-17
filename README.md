@@ -1,31 +1,52 @@
-# Tree Starter
+# fire-flare-gen
 
-## Local Dev Proxy
+Procedurally-authored, baked-runtime muzzle flash system for Three.js cone inspection.
+Two colored RGBA flare textures are authored in GLSL and baked at load time,
+then mapped onto the wide and inner muzzle-flash cones.
 
-Run the Vite dev server through a stable localhost hostname:
+## Run
 
-```sh
-npm run dev:proxy
-```
-
-This runs `scripts/devsite.sh`, which:
-
-- derives a hostname from the project folder, for example `tree-starter.localhost`
-- assigns a stable port from the project path
-- writes a Caddy route under `~/.local/share/devsite/routes/`
-- starts or reloads Caddy
-- runs Vite on `127.0.0.1:<stable-port>` with `--strictPort`
-
-Open the printed URL, usually:
-
-```txt
-http://tree-starter.localhost
-```
-
-To override the hostname slug:
+Requires Node ^20.19 or >= 22.12 (vite 8 / rolldown).
 
 ```sh
-npm run dev:proxy -- my-name
+npm install
+npm run dev
 ```
 
-Caddy must be installed and available on `PATH`.
+Controls: **Space** = fire, **F** = toggle full auto, left-drag = orbit,
+right-drag = pan, and wheel = zoom. `Reset Camera` restores the origin-centered
+inspection view.
+The Tweakpane exposes a per-shot frame count plus independent Outer and Inner
+effect tabs, cone settings, bloom, and texture-bake parameters.
+"show catalog" renders every retained texture effect in a comparison grid.
+
+`npm run dev:proxy` (scripts/devsite.sh) serves the app through a stable
+`*.localhost` hostname via Caddy, if installed.
+
+## Architecture
+
+```
+FireEvent
+  └─ MuzzleFlashSystem.fire(preset, ...)
+       └─ FlashCones.trigger()
+            ├─ outer effect slot: sequence, random, or rotate fallback
+            └─ inner effect slot: sequence, random, or rotate fallback
+
+Frame cache bake: each selected slot effect -> colored RGBA maps
+                                              64^2 / 128^2 / 256^2 / 512^2 each
+```
+
+- `src/muzzle-flash/flare-texture-factory.ts` — generic effect definitions,
+  independent Outer/Inner slots, frame schemas, texture cache ownership, and
+  disposal.
+- `src/muzzle-flash/effects/wide-star.ts` and
+  `src/muzzle-flash/effects/flame-1.ts` — independent generator modules for
+  the wide star and the supplied tutorial's final inner-flame stage.
+- `src/muzzle-flash/flare-catalog.ts` — retained corner comparison grid for
+  every registered effect.
+- `src/muzzle-flash/flash-cones.ts` — origin-tipped cone geometry with baked
+  maps, additive blending, and separate green/yellow wireframe overlays.
+- `src/scene/range.ts` — demo firing range with an enemy emitter at 40 m.
+
+Each effect exposes its own global and optional per-frame Tweakpane schemas;
+ordered sequences repeat when a shot has more frames than configured layers.

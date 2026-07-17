@@ -10,7 +10,10 @@
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
+    "@atlaskit/pragmatic-drag-and-drop": "^2.0.1",
+    "@atlaskit/pragmatic-drag-and-drop-hitbox": "^2.0.0",
     "@tweakpane/core": "^2.0.5",
+    "lucide": "^1.24.0",
     "three": "0.184.0",
     "tweakpane": "4.0.5"
   },
