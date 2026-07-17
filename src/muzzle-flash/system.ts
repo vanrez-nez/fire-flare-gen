@@ -3,7 +3,7 @@ import { FLAME_1_EFFECT } from "./effects/flame-1";
 import { WIDE_STAR_EFFECT } from "./effects/wide-star";
 import { FlashCones } from "./flash-cones";
 import { FlareTextureFactory } from "./flare-texture-factory";
-import type { FlareFrameSelection, FlareTextureEffect, FlareTextureResolution } from "./flare-texture-factory";
+import type { FlareFrameSample, FlareFrameSelection, FlareTextureEffect, FlareTextureResolution } from "./flare-texture-factory";
 
 export const FX_LAYER = 1;
 /** Helpers and debug outlines render after bloom on their own scene layer. */
@@ -23,7 +23,7 @@ export class MuzzleFlashSystem {
   readonly innerSlot = this.textureFactory.createSlot(FLAME_1_EFFECT.id);
   readonly cones: FlashCones;
 
-  framesPerShot = 1;
+  framesPerShot = 4;
   /** Zero-based frame index pinned for every shot, or -1 for normal playback. */
   lockedFrame = -1;
   lastBakeMs = 0;
@@ -100,6 +100,8 @@ export class MuzzleFlashSystem {
     const inner = this.innerSlot.sampleNext(frame, this.framesPerShot, this.shotSeed + 0.67);
     this.outerSelection = outer.selection;
     this.innerSelection = inner.selection;
+    this.applyFramePresentation("wide", outer);
+    this.applyFramePresentation("inner", inner);
     this.cones.setFrame(outer.texture, inner.texture, outer.spin, inner.spin);
   }
 
@@ -109,7 +111,16 @@ export class MuzzleFlashSystem {
     const inner = this.innerSlot.replay(this.innerSelection);
     this.outerSelection = outer.selection;
     this.innerSelection = inner.selection;
+    this.applyFramePresentation("wide", outer);
+    this.applyFramePresentation("inner", inner);
     this.cones.setFrame(outer.texture, inner.texture, outer.spin, inner.spin);
+  }
+
+  private applyFramePresentation(kind: "wide" | "inner", sample: FlareFrameSample): void {
+    const cone = sample.selection.presentation?.cone;
+    if (!cone) return;
+    const shape = this.cones[kind];
+    this.cones.setShape(kind, cone.angle ?? shape.angle, cone.length ?? shape.length);
   }
 
   private getFrame(animatedFrame: number): number {

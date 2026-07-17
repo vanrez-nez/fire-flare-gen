@@ -86,8 +86,6 @@ export class Flame1Effect extends ShaderFlareTextureEffect<Flame1Params> {
     tipFadeStart: 0.62, tipNoise: 0.22,
   };
   readonly controls: readonly FlareParameter[] = [
-    { key: "color", label: "color", kind: "color" },
-    { key: "intensity", label: "intensity", kind: "number", min: 0, max: 2, step: 0.05 },
     { key: "cropWidth", label: "source width", kind: "number", min: 0.2, max: 1, step: 0.01 },
     { key: "cropHeight", label: "source height", kind: "number", min: 0.2, max: 1, step: 0.01 },
     { key: "tipFadeStart", label: "tip fade start", kind: "number", min: 0.3, max: 0.95, step: 0.01 },
@@ -119,12 +117,33 @@ export class Flame1Effect extends ShaderFlareTextureEffect<Flame1Params> {
 
 const FLAME_1_FRAME_SCHEMA: FlareFrameSchema = {
   mode: "sequence",
-  controls: [{ key: "time", label: "flow time", kind: "number", min: 0, max: 4, step: 0.01 }],
-  createState: (effect) => ({ time: (effect.params as Flame1Params).time }),
-  apply: (effect, frame) => {
-    const time = frame.time;
-    if (typeof time === "number") (effect.params as Flame1Params).time = time;
+  controls: [
+    { key: "time", label: "flow time", kind: "number", min: 0, max: 4, step: 0.01 },
+    { key: "color", label: "color", kind: "color" },
+    { key: "intensity", label: "intensity", kind: "number", min: 0, max: 2, step: 0.05 },
+    { key: "angle", label: "cone angle", kind: "number", min: 5, max: 120, step: 1 },
+    { key: "length", label: "cone length (m)", kind: "number", min: 0.02, max: 1, step: 0.01 },
+  ],
+  createState: (effect) => {
+    const params = effect.params as Flame1Params;
+    return { time: params.time, color: params.color, intensity: params.intensity, angle: 22, length: 0.38 };
   },
+  createInitialStates: (effect) => [0, 0.25, 0.5, 0.75].map((time) => ({
+    ...FLAME_1_FRAME_SCHEMA.createState(effect),
+    time,
+  })),
+  apply: (effect, frame) => {
+    const params = effect.params as Flame1Params;
+    if (typeof frame.time === "number") params.time = frame.time;
+    if (typeof frame.color === "string") params.color = frame.color;
+    if (typeof frame.intensity === "number") params.intensity = frame.intensity;
+  },
+  resolvePresentation: (frame) => ({
+    cone: {
+      angle: typeof frame.angle === "number" ? frame.angle : undefined,
+      length: typeof frame.length === "number" ? frame.length : undefined,
+    },
+  }),
 };
 
 export const FLAME_1_EFFECT: FlareEffectDefinition = {

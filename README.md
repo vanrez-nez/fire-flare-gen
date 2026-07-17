@@ -41,7 +41,7 @@ Frame cache bake: each selected slot effect -> colored RGBA maps
   disposal.
 - `src/muzzle-flash/effects/wide-star.ts` and
   `src/muzzle-flash/effects/flame-1.ts` — independent generator modules for
-  the wide star and the supplied tutorial's final inner-flame stage.
+  the configurable 3/4/5-point star and the supplied tutorial's final inner-flame stage.
 - `src/muzzle-flash/flare-catalog.ts` — retained corner comparison grid for
   every registered effect.
 - `src/muzzle-flash/flash-cones.ts` — origin-tipped cone geometry with baked
@@ -53,3 +53,5 @@ ordered sequences repeat when a shot has more frames than configured layers.
 Sequence progress belongs to each runtime Outer/Inner effect slot, not to the
 editor: the next shot resumes after the last rendered layer and wraps with
 modulo when it reaches the end.
+Flame 1 starts with four inner-cone layers at flow times `0`, `0.25`, `0.5`,
+and `0.75`; each layer owns its color, intensity, cone angle, and cone length.

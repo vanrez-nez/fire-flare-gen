@@ -5,7 +5,7 @@ export const GUN_LAYER = 2;
 
 /**
  * Dark firing range: floor, walls and crates, target dummies downrange, a
- * player gun proxy with optional strafe/sway motion, and an enemy emitter at
+ * player gun proxy, a centred muzzle-preview prop, and an enemy emitter at
  * 40 m for the readability acceptance test.
  */
 export class RangeScene {
@@ -31,12 +31,11 @@ export class RangeScene {
   constructor() {
     this.scene.background = new THREE.Color(0x050507);
 
-    // Dim, cool base lighting — dark enough that the flash owns the frame.
-    // The gun shares the world camera, which also enables GUN_LAYER.
-    const hemi = new THREE.HemisphereLight(0x223344, 0x0a0a0c, 0.25);
+    // Cool range lighting. The gun shares the world camera and GUN_LAYER.
+    const hemi = new THREE.HemisphereLight(0x8aa0b8, 0x18191d, 0.7);
     hemi.layers.enable(GUN_LAYER);
     this.scene.add(hemi);
-    const moon = new THREE.DirectionalLight(0x8899bb, 0.15);
+    const moon = new THREE.DirectionalLight(0xaebed8, 0.6);
     moon.position.set(-4, 8, 2);
     moon.layers.enable(GUN_LAYER);
     this.scene.add(moon);
@@ -47,7 +46,7 @@ export class RangeScene {
 
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 60), concrete);
     floor.rotation.x = -Math.PI / 2;
-    floor.position.z = -22;
+    floor.position.set(0, -1, -22);
     this.scene.add(floor);
 
     const wallGeo = new THREE.PlaneGeometry(60, 4.5);
@@ -106,6 +105,47 @@ export class RangeScene {
     this.gunLight.layers.enable(GUN_LAYER);
     this.gunLight.visible = false;
     this.gun.add(this.gunLight);
+
+    // Compact inspection prop. Its barrel's open end is exactly the world
+    // origin, matching the cone-tip anchor used by the flare system. It is
+    // intentionally just a receiver box and barrel: enough silhouette to
+    // judge the muzzle flash without turning this into a weapon asset.
+    const previewGun = new THREE.Group();
+    previewGun.name = "Muzzle Preview Gun";
+    const previewMat = new THREE.MeshStandardMaterial({
+      color: 0x65717b,
+      roughness: 0.52,
+      metalness: 0.45,
+      // Keep this in the transparent render list after the flare cones. At
+      // full opacity it still reads as solid, but now the gun masks the flash
+      // wherever the simple proxy overlaps it on screen.
+      transparent: true,
+      opacity: 1,
+      depthWrite: true,
+    });
+    // A deliberately minimal gun proxy: one box directly behind one barrel.
+    // The barrel's front cap stays at the shared origin used by the flare.
+    const barrelLength = 0.075;
+    const receiverLength = 0.085;
+    const receiverHeight = 0.028;
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.045, receiverHeight, receiverLength), previewMat);
+    receiver.name = "Preview Receiver";
+    receiver.position.set(0, 0, barrelLength + receiverLength * 0.5);
+    receiver.renderOrder = 20;
+    receiver.layers.set(GUN_LAYER);
+    previewGun.add(receiver);
+
+    const barrelGeometry = new THREE.CylinderGeometry(0.009, 0.009, barrelLength, 16);
+    // Bake the orientation and offset into the geometry: its forward cap is
+    // exactly z=0, so the muzzle cannot drift away from the flare origin.
+    barrelGeometry.rotateX(Math.PI / 2);
+    barrelGeometry.translate(0, 0, barrelLength * 0.5);
+    const previewBarrel = new THREE.Mesh(barrelGeometry, previewMat);
+    previewBarrel.name = "Preview Barrel";
+    previewBarrel.renderOrder = 20;
+    previewBarrel.layers.set(GUN_LAYER);
+    previewGun.add(previewBarrel);
+    this.scene.add(previewGun);
 
     // Enemy emitter at ~40 m: a dark silhouette whose muzzle flash is the
     // only tell (3P readability acceptance test).

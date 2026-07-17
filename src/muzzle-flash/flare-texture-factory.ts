@@ -14,6 +14,8 @@ export interface FlareParameter {
   min?: number;
   max?: number;
   step?: number;
+  /** Optional named choices for a number/string/boolean parameter. */
+  options?: Record<string, string | number | boolean>;
 }
 
 export interface FlareTextureEffect<P extends object = object> {
@@ -32,7 +34,19 @@ export interface FlareFrameSchema {
   readonly mode: Exclude<FlareAnimationMode, "rotate">;
   readonly controls: readonly FlareParameter[];
   createState(effect: FlareTextureEffect): FlareFrameState;
+  /** Optional authored starting sequence; absent schemas begin with one state. */
+  createInitialStates?(effect: FlareTextureEffect): FlareFrameState[];
   apply(effect: FlareTextureEffect, state: FlareFrameState): void;
+  /** Optional non-texture output for the runtime frame engine. */
+  resolvePresentation?(state: FlareFrameState): FlareFramePresentation | undefined;
+}
+
+/** Generic geometry data an effect frame can hand to its runtime presenter. */
+export interface FlareFramePresentation {
+  cone?: {
+    angle?: number;
+    length?: number;
+  };
 }
 
 /** The generic factory contract every selectable flare shader implements. */
@@ -57,6 +71,7 @@ export interface FlareFrameSelection {
   /** Local index within the current shot. */
   shotFrame: number;
   spin: number;
+  presentation?: FlareFramePresentation;
 }
 
 const FULLSCREEN_VERT = /* glsl */ `
@@ -197,8 +212,10 @@ export class FlareEffectSlot {
   sampleNext(frameIndex: number, framesPerShot: number, shotSeed: number): FlareFrameSample {
     const state = this.getState(this.activeId);
     const schema = this.definition.frameSchema;
+    // `phase` is seeded once per shot. Keep the result in the selection so a
+    // locked frame or a post-bake replay keeps the orientation it was shown.
+    const spin = this.phase + (frameIndex / Math.max(framesPerShot, 1)) * Math.PI * 2;
     if (!schema || state.frameEffects.length === 0) {
-      const spin = this.phase + (frameIndex / Math.max(framesPerShot, 1)) * Math.PI * 2;
       return {
         texture: state.effect.texture,
         spin,
@@ -214,14 +231,16 @@ export class FlareEffectSlot {
     const index = schema.mode === "sequence"
       ? this.consumeSequenceFrame(state)
       : Math.floor(fract(shotSeed * 12.9898 + frameIndex * 78.233) * state.frameEffects.length);
+    const presentation = schema.resolvePresentation?.(state.frames[index]);
     return {
       texture: state.frameEffects[index].texture,
-      spin: 0,
+      spin,
       selection: {
         effectId: this.activeId,
         bakedFrameIndex: index,
         shotFrame: frameIndex,
-        spin: 0,
+        spin,
+        presentation,
       },
     };
   }
@@ -254,7 +273,9 @@ export class FlareEffectSlot {
     if (existing) return existing;
     const definition = this.factory.getDefinition(id);
     const effect = definition.create();
-    const frames = definition.frameSchema ? [definition.frameSchema.createState(effect)] : [];
+    const frames = definition.frameSchema
+      ? definition.frameSchema.createInitialStates?.(effect) ?? [definition.frameSchema.createState(effect)]
+      : [];
     const state = { effect, frames, frameEffects: [], sequenceCursor: 0 };
     this.states.set(id, state);
     return state;

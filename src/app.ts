@@ -28,7 +28,7 @@ const paneHost = app.querySelector<HTMLDivElement>(".pane-host");
 if (!canvas || !paneHost) throw new Error("Missing app elements");
 
 const params = {
-  framesPerShot: 1,
+  framesPerShot: 4,
   bloomStrength: 0.85,
   bloomRadius: 0.4,
   bloomThreshold: 1.0,
@@ -45,7 +45,9 @@ const params = {
 
 // --- Renderer / cameras -------------------------------------------------------
 
-const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 120);
+// The barrel starts at the origin and extends back toward this close inspector
+// camera. A short near plane keeps the simple receiver visible behind it.
+const camera = new THREE.PerspectiveCamera(55, 1, 0.02, 120);
 camera.layers.enable(FX_LAYER);
 camera.layers.enable(GUN_LAYER);
 
@@ -79,7 +81,7 @@ function resetCamera(): void {
   // Close inspection framing: preserve the diagonal axis orientation while
   // filling the view with the centered cone tips and their helper.
   camera.position.set(-0.02736241358190407, 0.04918415349359571, 0.23422981616522462);
-  controls.target.set(-0.00786423703926432, 0.04794474985792312, 0.015708114564497867);
+  controls.target.copy(sceneCenter);
   controls.update();
   printCameraPose();
 }
@@ -151,7 +153,7 @@ function addParameters(
       folder.addBinding(values, control.key, { label: control.label, view: "color" }).on("change", onChange);
     } else if (control.kind === "number") {
       folder.addBinding(values, control.key, {
-        label: control.label, min: control.min, max: control.max, step: control.step,
+        label: control.label, min: control.min, max: control.max, step: control.step, options: control.options,
       }).on("change", onChange);
     } else {
       folder.addBinding(values, control.key, { label: control.label }).on("change", onChange);

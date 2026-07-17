@@ -8,10 +8,8 @@ export interface ConeShape {
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
-// Texture detail is projected around the cone shell. A low radial count makes
-// that projection read as separate wedge faces instead of a continuous flare.
-const CONE_RADIAL_SEGMENTS = 128;
-const CONE_HEIGHT_SEGMENTS = 4;
+const CONE_RADIAL_SEGMENTS = 32;
+const CONE_HEIGHT_SEGMENTS = 1;
 
 /**
  * Two short-lived, muzzle-oriented cones used to evaluate a geometric flash
@@ -164,7 +162,9 @@ export class FlashCones {
       alphaTest: 0.01,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      depthTest: true,
+      // The centred inspection cones intersect the range floor at their tip.
+      // Flashes are overlays, so they must not be clipped by that geometry.
+      depthTest: false,
       side: THREE.DoubleSide,
     });
   }
@@ -181,12 +181,33 @@ export class FlashCones {
       CONE_HEIGHT_SEGMENTS,
       true,
     );
+    this.mapUvsFromConeTip(nextGeometry, radius);
     const oldGeometry = mesh.geometry;
     const oldWireframeGeometry = wireframe.geometry;
     mesh.geometry = nextGeometry;
     wireframe.geometry = new THREE.WireframeGeometry(nextGeometry);
     oldGeometry?.dispose();
     oldWireframeGeometry.dispose();
+  }
+
+  /**
+   * Project the map from the cone tip onto its open rim. ConeGeometry's
+   * default UVs wrap horizontally around the shell, which splits a centered
+   * starburst into radial strips. This puts every duplicate apex vertex at
+   * texture centre and fans the texture continuously out to the rim.
+   */
+  private mapUvsFromConeTip(geometry: THREE.ConeGeometry, radius: number): void {
+    const positions = geometry.getAttribute("position");
+    const uvs = geometry.getAttribute("uv");
+    const inverseDiameter = 1 / (radius * 2);
+    for (let index = 0; index < positions.count; index++) {
+      uvs.setXY(
+        index,
+        0.5 + positions.getX(index) * inverseDiameter,
+        0.5 + positions.getZ(index) * inverseDiameter,
+      );
+    }
+    uvs.needsUpdate = true;
   }
 
   private place(mesh: THREE.Object3D, length: number, anchor: THREE.Vector3, spin: number): void {
