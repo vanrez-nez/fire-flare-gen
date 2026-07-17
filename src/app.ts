@@ -28,10 +28,7 @@ const paneHost = app.querySelector<HTMLDivElement>(".pane-host");
 if (!canvas || !paneHost) throw new Error("Missing app elements");
 
 const params = {
-  autoFire: false,
-  framesPerShot: 4,
-  sway: false,
-  flashLife: 0.05,
+  framesPerShot: 1,
   bloomStrength: 0.85,
   bloomRadius: 0.4,
   bloomThreshold: 1.0,
@@ -58,6 +55,18 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
+const cameraDirection = new THREE.Vector3();
+
+function printCameraPose(): void {
+  camera.getWorldDirection(cameraDirection);
+  console.info("[camera pose]", {
+    position: camera.position.toArray(),
+    target: controls.target.toArray(),
+    direction: cameraDirection.toArray(),
+  });
+}
+
+controls.addEventListener("end", printCameraPose);
 
 const range = new RangeScene();
 const sceneCenter = new THREE.Vector3();
@@ -67,9 +76,12 @@ sceneAxes.traverse((object) => object.layers.set(DEBUG_LAYER));
 range.scene.add(sceneAxes);
 
 function resetCamera(): void {
-  camera.position.set(1.6, 2.0, 5.4);
-  controls.target.copy(sceneCenter);
+  // Close inspection framing: preserve the diagonal axis orientation while
+  // filling the view with the centered cone tips and their helper.
+  camera.position.set(-0.02736241358190407, 0.04918415349359571, 0.23422981616522462);
+  controls.target.set(-0.00786423703926432, 0.04794474985792312, 0.015708114564497867);
   controls.update();
+  printCameraPose();
 }
 
 // --- Muzzle flash system ------------------------------------------------------
@@ -107,8 +119,6 @@ composer.addPass(new OutputPass());
 // freezes the whole effect system when the page is embedded/hidden.
 const timer = new THREE.Timer();
 
-let nextAutoShot = 0;
-
 function firePlayer(time: number): void {
   flashSystem.fire({ muzzle: sceneCenter, direction: coneDirection, time });
 }
@@ -117,9 +127,6 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "Space" && !e.repeat) {
     e.preventDefault();
     firePlayer(timer.getElapsed());
-  } else if (e.code === "KeyF" && !e.repeat) {
-    params.autoFire = !params.autoFire;
-    pane.refresh();
   }
 });
 
@@ -227,13 +234,12 @@ function addSlotPage(page: TabPage, kind: "wide" | "inner", slot: FlareEffectSlo
   rebuild();
 }
 
-const fFire = pane.addFolder({ title: "Fire (Space / F)" });
+const fFire = pane.addFolder({ title: "Fire (Space)" });
 fFire.addButton({ title: "Fire!" }).on("click", () => firePlayer(timer.getElapsed()));
 fFire.addButton({ title: "Reset Camera" }).on("click", resetCamera);
-fFire.addBinding(params, "autoFire", { label: "full auto" });
 fFire.addBinding(params, "framesPerShot", { min: 1, max: 16, step: 1, label: "frames per shot" })
   .on("change", () => {
-    flashSystem.framesPerShot = params.framesPerShot;
+    flashSystem.setFramesPerShot(params.framesPerShot);
     params.lockedFrame = Math.min(params.lockedFrame, params.framesPerShot);
     if (params.lockFrame) flashSystem.setLockedFrame(params.lockedFrame - 1);
     pane.refresh();
@@ -247,13 +253,6 @@ fFire.addBinding(params, "lockedFrame", { min: 1, max: 16, step: 1, label: "lock
 fFire.addBinding(params, "debugWireframe", { label: "debug wireframe" }).on("change", () => {
   flashSystem.cones.setDebugWireframe(params.debugWireframe);
 });
-fFire.addBinding(params, "sway", { label: "strafe/sway" }).on("change", () => {
-  range.sway = params.sway;
-});
-
-const fEnvelope = pane.addFolder({ title: "Envelope", expanded: false });
-fEnvelope.addBinding(params, "flashLife", { min: 0.02, max: 0.2, label: "flash life (s)" })
-  .on("change", () => { flashSystem.flashLife = params.flashLife; });
 
 const tabs = pane.addBlade({
   view: "verticalTabs",
@@ -321,16 +320,6 @@ function animate(timestamp?: number): void {
   range.update(dt);
   controls.update();
 
-  // Full-auto repeats after the preceding shot's animation completes.
-  if (params.autoFire) {
-    if (now >= nextAutoShot) {
-      firePlayer(now);
-      nextAutoShot = now + flashSystem.flashLife;
-    }
-  } else {
-    nextAutoShot = now;
-  }
-
   // The inspection rig's shared cone tip is always the scene origin.
   if (params.debugWireframe) {
     flashSystem.cones.preview(sceneCenter, coneDirection);
@@ -370,5 +359,6 @@ Object.assign(window, {
     composer,
     bloomPass,
     firePlayer: () => firePlayer(timer.getElapsed()),
+    printCameraPose,
   },
 });

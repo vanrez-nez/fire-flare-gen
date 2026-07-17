@@ -13,7 +13,7 @@ npm install
 npm run dev
 ```
 
-Controls: **Space** = fire, **F** = toggle full auto, left-drag = orbit,
+Controls: **Space** = fire, left-drag = orbit,
 right-drag = pan, and wheel = zoom. `Reset Camera` restores the origin-centered
 inspection view.
 The Tweakpane exposes a per-shot frame count plus independent Outer and Inner
@@ -50,3 +50,6 @@ Frame cache bake: each selected slot effect -> colored RGBA maps
 
 Each effect exposes its own global and optional per-frame Tweakpane schemas;
 ordered sequences repeat when a shot has more frames than configured layers.
+Sequence progress belongs to each runtime Outer/Inner effect slot, not to the
+editor: the next shot resumes after the last rendered layer and wraps with
+modulo when it reaches the end.

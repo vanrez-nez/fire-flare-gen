@@ -8,6 +8,10 @@ export interface ConeShape {
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
+// Texture detail is projected around the cone shell. A low radial count makes
+// that projection read as separate wedge faces instead of a continuous flare.
+const CONE_RADIAL_SEGMENTS = 128;
+const CONE_HEIGHT_SEGMENTS = 4;
 
 /**
  * Two short-lived, muzzle-oriented cones used to evaluate a geometric flash
@@ -136,11 +140,9 @@ export class FlashCones {
     }
 
     this.group.visible = true;
-    // Cone geometry needs a stronger early falloff than the core billboard so
-    // it reads as a brief flare shape rather than an orange solid object.
-    const intensity = holdFrame ? 1 : alive ? Math.exp(-t * 7) : 0;
-    this.wideMaterial.opacity = intensity * 0.38;
-    this.innerMaterial.opacity = intensity * 0.72;
+    // Frame playback has no alpha envelope: every frame holds constant opacity.
+    this.wideMaterial.opacity = 0.38;
+    this.innerMaterial.opacity = 0.72;
   }
 
   dispose(): void {
@@ -172,7 +174,13 @@ export class FlashCones {
     const mesh = kind === "wide" ? this.wideMesh : this.innerMesh;
     const wireframe = kind === "wide" ? this.wideWireframe : this.innerWireframe;
     const radius = Math.tan(THREE.MathUtils.degToRad(shape.angle * 0.5)) * shape.length;
-    const nextGeometry = new THREE.ConeGeometry(radius, shape.length, 32, 1, true);
+    const nextGeometry = new THREE.ConeGeometry(
+      radius,
+      shape.length,
+      CONE_RADIAL_SEGMENTS,
+      CONE_HEIGHT_SEGMENTS,
+      true,
+    );
     const oldGeometry = mesh.geometry;
     const oldWireframeGeometry = wireframe.geometry;
     mesh.geometry = nextGeometry;

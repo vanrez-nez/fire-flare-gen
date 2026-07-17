@@ -3,11 +3,12 @@ import { FLAME_1_EFFECT } from "./effects/flame-1";
 import { WIDE_STAR_EFFECT } from "./effects/wide-star";
 import { FlashCones } from "./flash-cones";
 import { FlareTextureFactory } from "./flare-texture-factory";
-import type { FlareTextureEffect, FlareTextureResolution } from "./flare-texture-factory";
+import type { FlareFrameSelection, FlareTextureEffect, FlareTextureResolution } from "./flare-texture-factory";
 
 export const FX_LAYER = 1;
 /** Helpers and debug outlines render after bloom on their own scene layer. */
 export const DEBUG_LAYER = 3;
+const SHOT_DURATION = 0.05;
 
 export interface FireOptions {
   muzzle: THREE.Vector3;
@@ -15,15 +16,14 @@ export interface FireOptions {
   time: number;
 }
 
-/** Drives independent Outer/Inner effect slots through a shot frame timeline. */
+/** Drives independent Outer/Inner effect slots through a frame timeline. */
 export class MuzzleFlashSystem {
   readonly textureFactory = new FlareTextureFactory([WIDE_STAR_EFFECT, FLAME_1_EFFECT]);
   readonly outerSlot = this.textureFactory.createSlot(WIDE_STAR_EFFECT.id);
   readonly innerSlot = this.textureFactory.createSlot(FLAME_1_EFFECT.id);
   readonly cones: FlashCones;
 
-  flashLife = 0.05;
-  framesPerShot = 4;
+  framesPerShot = 1;
   /** Zero-based frame index pinned for every shot, or -1 for normal playback. */
   lockedFrame = -1;
   lastBakeMs = 0;
@@ -31,6 +31,8 @@ export class MuzzleFlashSystem {
   private shotStart = -Infinity;
   private shotSeed = 0;
   private displayedFrame = -1;
+  private outerSelection: FlareFrameSelection | null = null;
+  private innerSelection: FlareFrameSelection | null = null;
 
   constructor(private readonly scene: THREE.Scene, renderer: THREE.WebGLRenderer, textureResolution: FlareTextureResolution) {
     this.cones = new FlashCones(FX_LAYER, DEBUG_LAYER);
@@ -43,7 +45,7 @@ export class MuzzleFlashSystem {
     this.outerSlot.bake(renderer, textureResolution);
     this.innerSlot.bake(renderer, textureResolution);
     this.lastBakeMs = performance.now() - start;
-    this.displayedFrame = -1;
+    this.replayDisplayedFrame();
   }
 
   get catalogEffects(): readonly FlareTextureEffect[] {
@@ -58,7 +60,8 @@ export class MuzzleFlashSystem {
     this.outerSlot.beginShot(this.shotSeed + 0.17);
     this.innerSlot.beginShot(this.shotSeed + 0.71);
     this.cones.trigger(time, opts.muzzle, opts.direction);
-    this.applyFrame(this.getFrame(0));
+    // Frame selection is deferred to update(), immediately before rendering.
+    // Multiple fire requests in one browser tick therefore consume one frame.
   }
 
   /** Pin a zero-based frame and hold it visibly after a shot, or pass -1 to resume playback. */
@@ -67,14 +70,21 @@ export class MuzzleFlashSystem {
     if (Number.isFinite(this.shotStart)) this.displayedFrame = -1;
   }
 
+  setFramesPerShot(count: number): void {
+    this.framesPerShot = Math.max(1, Math.floor(count));
+    this.lockedFrame = this.lockedFrame >= 0
+      ? Math.min(this.lockedFrame, this.framesPerShot - 1)
+      : -1;
+  }
+
   update(time: number): void {
-    const relative = (time - this.shotStart) / this.flashLife;
+    const relative = (time - this.shotStart) / SHOT_DURATION;
     const holdingFrame = this.lockedFrame >= 0 && Number.isFinite(this.shotStart);
     if ((relative >= 0 && relative < 1) || holdingFrame) {
       const frame = this.getFrame(Math.min(this.framesPerShot - 1, Math.floor(relative * this.framesPerShot)));
       if (frame !== this.displayedFrame) this.applyFrame(frame);
     }
-    this.cones.update(time, this.flashLife, holdingFrame);
+    this.cones.update(time, SHOT_DURATION, holdingFrame);
   }
 
   dispose(): void {
@@ -86,8 +96,19 @@ export class MuzzleFlashSystem {
 
   private applyFrame(frame: number): void {
     this.displayedFrame = frame;
-    const outer = this.outerSlot.sample(frame, this.framesPerShot, this.shotSeed + 0.13);
-    const inner = this.innerSlot.sample(frame, this.framesPerShot, this.shotSeed + 0.67);
+    const outer = this.outerSlot.sampleNext(frame, this.framesPerShot, this.shotSeed + 0.13);
+    const inner = this.innerSlot.sampleNext(frame, this.framesPerShot, this.shotSeed + 0.67);
+    this.outerSelection = outer.selection;
+    this.innerSelection = inner.selection;
+    this.cones.setFrame(outer.texture, inner.texture, outer.spin, inner.spin);
+  }
+
+  private replayDisplayedFrame(): void {
+    if (!this.outerSelection || !this.innerSelection) return;
+    const outer = this.outerSlot.replay(this.outerSelection);
+    const inner = this.innerSlot.replay(this.innerSelection);
+    this.outerSelection = outer.selection;
+    this.innerSelection = inner.selection;
     this.cones.setFrame(outer.texture, inner.texture, outer.spin, inner.spin);
   }
 

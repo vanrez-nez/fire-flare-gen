@@ -46,6 +46,17 @@ export interface FlareEffectDefinition {
 export interface FlareFrameSample {
   texture: THREE.Texture;
   spin: number;
+  selection: FlareFrameSelection;
+}
+
+/** A resolved runtime frame that can be replayed after a rebake without advancing. */
+export interface FlareFrameSelection {
+  effectId: string;
+  /** Baked frame index, or -1 when the effect uses its base texture. */
+  bakedFrameIndex: number;
+  /** Local index within the current shot. */
+  shotFrame: number;
+  spin: number;
 }
 
 const FULLSCREEN_VERT = /* glsl */ `
@@ -127,6 +138,8 @@ type SlotState = {
   effect: FlareTextureEffect;
   frames: FlareFrameState[];
   frameEffects: FlareTextureEffect[];
+  /** Next sequence layer to consume; retained independently for every effect. */
+  sequenceCursor: number;
 };
 
 /**
@@ -177,20 +190,54 @@ export class FlareEffectSlot {
     this.phase = fract(seed * 0.754877666) * Math.PI * 2;
   }
 
-  sample(frameIndex: number, framesPerShot: number, shotSeed: number): FlareFrameSample {
+  /**
+   * Resolve and consume the next frame for the active effect. Only the render
+   * engine calls this, so a shot that never reaches rendering consumes nothing.
+   */
+  sampleNext(frameIndex: number, framesPerShot: number, shotSeed: number): FlareFrameSample {
     const state = this.getState(this.activeId);
     const schema = this.definition.frameSchema;
     if (!schema || state.frameEffects.length === 0) {
+      const spin = this.phase + (frameIndex / Math.max(framesPerShot, 1)) * Math.PI * 2;
       return {
         texture: state.effect.texture,
-        spin: this.phase + (frameIndex / Math.max(framesPerShot, 1)) * Math.PI * 2,
+        spin,
+        selection: {
+          effectId: this.activeId,
+          bakedFrameIndex: -1,
+          shotFrame: frameIndex,
+          spin,
+        },
       };
     }
 
     const index = schema.mode === "sequence"
-      ? frameIndex % state.frameEffects.length
+      ? this.consumeSequenceFrame(state)
       : Math.floor(fract(shotSeed * 12.9898 + frameIndex * 78.233) * state.frameEffects.length);
-    return { texture: state.frameEffects[index].texture, spin: 0 };
+    return {
+      texture: state.frameEffects[index].texture,
+      spin: 0,
+      selection: {
+        effectId: this.activeId,
+        bakedFrameIndex: index,
+        shotFrame: frameIndex,
+        spin: 0,
+      },
+    };
+  }
+
+  /** Rebind a previously displayed frame after textures are rebaked. */
+  replay(selection: FlareFrameSelection): FlareFrameSample {
+    const state = this.getState(selection.effectId);
+    const count = state.frameEffects.length;
+    const index = selection.bakedFrameIndex >= 0 && count > 0
+      ? selection.bakedFrameIndex % count
+      : -1;
+    return {
+      texture: index >= 0 ? state.frameEffects[index].texture : state.effect.texture,
+      spin: selection.spin,
+      selection: { ...selection, bakedFrameIndex: index },
+    };
   }
 
   get catalogEffects(): readonly FlareTextureEffect[] {
@@ -208,7 +255,7 @@ export class FlareEffectSlot {
     const definition = this.factory.getDefinition(id);
     const effect = definition.create();
     const frames = definition.frameSchema ? [definition.frameSchema.createState(effect)] : [];
-    const state = { effect, frames, frameEffects: [] };
+    const state = { effect, frames, frameEffects: [], sequenceCursor: 0 };
     this.states.set(id, state);
     return state;
   }
@@ -228,6 +275,13 @@ export class FlareEffectSlot {
       frameEffect.bake(renderer, resolution);
       state.frameEffects.push(frameEffect);
     }
+    state.sequenceCursor = normalizeCursor(state.sequenceCursor, state.frameEffects.length);
+  }
+
+  private consumeSequenceFrame(state: SlotState): number {
+    const index = normalizeCursor(state.sequenceCursor, state.frameEffects.length);
+    state.sequenceCursor = (index + 1) % state.frameEffects.length;
+    return index;
   }
 
   private disposeState(state: SlotState): void {
@@ -265,4 +319,8 @@ export class FlareTextureFactory {
 
 function fract(value: number): number {
   return value - Math.floor(value);
+}
+
+function normalizeCursor(cursor: number, count: number): number {
+  return count > 0 ? ((cursor % count) + count) % count : 0;
 }
