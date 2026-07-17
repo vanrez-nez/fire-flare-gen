@@ -5,6 +5,8 @@ export interface ConeShape {
   angle: number;
   /** Distance from the muzzle tip to the cone's open end, in metres. */
   length: number;
+  /** Softened inverse-square attenuation coefficient from tip to rim. */
+  lightDecay: number;
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -18,12 +20,14 @@ const CONE_HEIGHT_SEGMENTS = 1;
  */
 export class FlashCones {
   readonly group = new THREE.Group();
-  readonly wide: ConeShape = { angle: 58, length: 0.2 };
-  readonly inner: ConeShape = { angle: 22, length: 0.38 };
+  readonly wide: ConeShape = { angle: 58, length: 0.2, lightDecay: 4 };
+  readonly inner: ConeShape = { angle: 22, length: 0.38, lightDecay: 2 };
 
   // Color is baked into each RGBA map; material color stays neutral.
-  private readonly wideMaterial = this.makeMaterial(0xffffff, 0.38);
-  private readonly innerMaterial = this.makeMaterial(0xffffff, 0.72);
+  private readonly wideDecayUniform: THREE.IUniform<number> = { value: this.wide.lightDecay };
+  private readonly innerDecayUniform: THREE.IUniform<number> = { value: this.inner.lightDecay };
+  private readonly wideMaterial = this.makeMaterial(0xffffff, 0.38, this.wideDecayUniform);
+  private readonly innerMaterial = this.makeMaterial(0xffffff, 0.72, this.innerDecayUniform);
   private readonly wideMesh = new THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>();
   private readonly innerMesh = new THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>();
   private readonly wideWireframeMaterial = new THREE.LineBasicMaterial({ color: 0x54ff7c });
@@ -66,6 +70,13 @@ export class FlashCones {
     shape.angle = nextAngle;
     shape.length = nextLength;
     this.rebuild(kind);
+  }
+
+  /** Set normalized tip-to-rim light attenuation without rebaking textures. */
+  setLightDecay(kind: "wide" | "inner", coefficient: number): void {
+    const value = THREE.MathUtils.clamp(coefficient, 0.25, 16);
+    this[kind].lightDecay = value;
+    (kind === "wide" ? this.wideDecayUniform : this.innerDecayUniform).value = value;
   }
 
   /** Assign the colored RGBA bake for each cone shell. */
@@ -154,8 +165,12 @@ export class FlashCones {
     this.innerWireframeMaterial.dispose();
   }
 
-  private makeMaterial(color: THREE.ColorRepresentation, opacity: number): THREE.MeshBasicMaterial {
-    return new THREE.MeshBasicMaterial({
+  private makeMaterial(
+    color: THREE.ColorRepresentation,
+    opacity: number,
+    decayUniform: THREE.IUniform<number>,
+  ): THREE.MeshBasicMaterial {
+    const material = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
       opacity,
@@ -167,6 +182,29 @@ export class FlashCones {
       depthTest: false,
       side: THREE.DoubleSide,
     });
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uConeLightDecay = decayUniform;
+      shader.fragmentShader = `uniform float uConeLightDecay;\n${shader.fragmentShader}`;
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        /* glsl */ `
+#ifdef USE_MAP
+  float coneDistance = clamp(length((vMapUv - vec2(0.5)) * 2.0), 0.0, 1.0);
+  float coneEdgeEnergy = 1.0 / (1.0 + uConeLightDecay);
+  float coneRawEnergy = 1.0 / (1.0 + uConeLightDecay * coneDistance * coneDistance);
+  float coneFalloff = clamp(
+    (coneRawEnergy - coneEdgeEnergy) / max(1.0 - coneEdgeEnergy, 0.00001),
+    0.0,
+    1.0
+  );
+  outgoingLight *= coneFalloff;
+#endif
+#include <opaque_fragment>
+`,
+      );
+    };
+    material.customProgramCacheKey = () => "normalized-cone-light-decay-v1";
+    return material;
   }
 
   private rebuild(kind: "wide" | "inner"): void {

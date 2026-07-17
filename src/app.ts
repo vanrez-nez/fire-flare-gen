@@ -36,8 +36,10 @@ const params = {
   showCatalog: false,
   coneWideAngle: 58,
   coneWideLength: 0.2,
+  coneWideLightDecay: 4,
   coneInnerAngle: 22,
   coneInnerLength: 0.38,
+  coneInnerLightDecay: 2,
   debugWireframe: false,
   lockFrame: false,
   lockedFrame: 1,
@@ -186,11 +188,15 @@ function addSlotPage(page: TabPage, kind: "wide" | "inner", slot: FlareEffectSlo
         .on("change", () => flashSystem.cones.setShape("wide", params.coneWideAngle, params.coneWideLength));
       page.addBinding(params, "coneWideLength", { min: 0.02, max: 1, step: 0.01, label: "length (m)" })
         .on("change", () => flashSystem.cones.setShape("wide", params.coneWideAngle, params.coneWideLength));
+      page.addBinding(params, "coneWideLightDecay", { min: 0.25, max: 16, step: 0.05, label: "light decay" })
+        .on("change", () => flashSystem.cones.setLightDecay("wide", params.coneWideLightDecay));
     } else {
       page.addBinding(params, "coneInnerAngle", { min: 5, max: 120, step: 1, label: "angle" })
         .on("change", () => flashSystem.cones.setShape("inner", params.coneInnerAngle, params.coneInnerLength));
       page.addBinding(params, "coneInnerLength", { min: 0.02, max: 1, step: 0.01, label: "length (m)" })
         .on("change", () => flashSystem.cones.setShape("inner", params.coneInnerAngle, params.coneInnerLength));
+      page.addBinding(params, "coneInnerLightDecay", { min: 0.25, max: 16, step: 0.05, label: "light decay" })
+        .on("change", () => flashSystem.cones.setLightDecay("inner", params.coneInnerLightDecay));
     }
 
     const effectFolder = page.addFolder({ title: "Shader Configuration" });
